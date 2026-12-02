@@ -243,11 +243,34 @@ function animar(agora) {
   if (visivel && t > SEGUNDOS_POR_PASSO) mostrarPasso(passoAtual + 1);
 }
 
+// ---------- Teste da câmera ----------
+const DICAS_CAMERA = {
+  NotAllowedError: 'O navegador negou a câmera para este site. Toque no ícone à esquerda do endereço → Permissões → Câmera → Permitir, recarregue a página e tente de novo.',
+  SecurityError: 'O navegador negou a câmera para este site. Toque no ícone à esquerda do endereço → Permissões → Câmera → Permitir.',
+  NotReadableError: 'A câmera está ocupada por outro app (WhatsApp, câmera, chamada de vídeo). Feche os outros apps e tente de novo.',
+  AbortError: 'A câmera está ocupada por outro app. Feche os outros apps e tente de novo.',
+  NotFoundError: 'Não encontrei nenhuma câmera neste aparelho.',
+  OverconstrainedError: 'A câmera traseira não aceitou a configuração pedida.',
+};
+async function testarCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Este navegador não dá acesso à câmera. Abra o endereço no Chrome.');
+  let fluxo;
+  try {
+    fluxo = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment' } });
+  } catch (e) {
+    window.__ar.erroCamera = (e?.name || '?') + ': ' + (e?.message || '');
+    throw new Error((DICAS_CAMERA[e?.name] || 'Motivo não identificado.') + ' [código: ' + (e?.name || '?') + ' — ' + (e?.message || '') + ']');
+  }
+  fluxo.getTracks().forEach(t => t.stop());
+  await new Promise(r => setTimeout(r, 400)); // dá tempo de o aparelho soltar a câmera
+}
+
 // ---------- Início ----------
 $('comecar').onclick = async () => {
   $('comecar').disabled = true; $('comecar').textContent = 'Abrindo a câmera…'; $('erro').textContent = '';
   try {
     if (!window.isSecureContext) throw new Error('Esta página precisa abrir em endereço https:// para usar a câmera.');
+    await testarCamera(); // a MindAR esconde o erro real da câmera; testamos antes para poder explicar
     const mindar = new MindARThree({
       container: $('ar'),
       imageTargetSrc: 'alvos/pagina_ep01.mind',
@@ -274,8 +297,7 @@ $('comecar').onclick = async () => {
   } catch (e) {
     console.error(e);
     window.__ar.erro = String(e?.message || e);
-    $('erro').textContent = 'Não deu para abrir a câmera: ' + (e?.message || e) +
-      ' Confira se você permitiu a câmera para este site.';
+    $('erro').textContent = 'Não deu para abrir a câmera. ' + (e?.message || 'Erro desconhecido.');
     $('comecar').disabled = false; $('comecar').textContent = 'Tentar de novo';
   }
 };
