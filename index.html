@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Gibi dos Dados #1 em realidade aumentada</title>
+<script type="importmap">
+{ "imports": {
+    "three": "./lib/three/three.module.js",
+    "three/addons/": "./lib/three/addons/"
+} }
+</script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1a40;
+               font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #ar { position: fixed; inset: 0; }
+
+  /* Tela inicial */
+  #inicio { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 18px; padding: 24px;
+            background: linear-gradient(160deg, #1b2f8a, #0f1a40); color: #fff; text-align: center; }
+  #inicio .selo { background: #ffd54a; color: #1b2a5c; font-weight: 800; padding: 6px 14px;
+                  border-radius: 999px; font-size: .9rem; letter-spacing: .03em; }
+  #inicio h1 { margin: 0; font-size: 1.7rem; line-height: 1.2; }
+  #inicio p { margin: 0; max-width: 340px; opacity: .9; line-height: 1.45; }
+  #inicio img { height: 150px; }
+  button.grande { background: #ffd54a; color: #1b2a5c; border: 0; font-size: 1.25rem; font-weight: 800;
+                  padding: 16px 40px; border-radius: 16px; box-shadow: 0 6px 0 #c9a11f; }
+  button.grande:active { transform: translateY(4px); box-shadow: 0 2px 0 #c9a11f; }
+  #erro { color: #ffb4b4; font-weight: 600; max-width: 340px; }
+
+  /* Barra de baixo durante a AR */
+  #barra { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: none;
+           padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+           background: rgba(15, 26, 64, .88); color: #fff; }
+  #barra .linha { display: flex; align-items: center; gap: 10px; }
+  #barra button { background: #2f47b8; color: #fff; border: 0; border-radius: 12px;
+                  font-size: 1.3rem; width: 52px; height: 52px; flex: none; }
+  #legenda { flex: 1; font-size: 1.05rem; line-height: 1.3; min-height: 2.6em;
+             display: flex; align-items: center; }
+  #contador { font-size: .8rem; opacity: .75; text-align: center; margin-top: 6px; }
+
+  /* Aviso para apontar */
+  #mira { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20; display: none;
+          background: rgba(255, 213, 74, .95); color: #1b2a5c; font-weight: 700;
+          padding: 10px 16px; border-radius: 12px; text-align: center; width: max-content; max-width: 90vw; }
+</style>
+</head>
+<body>
+
+<div id="inicio">
+  <span class="selo">GIBI DOS DADOS #1 · AR</span>
+  <h1>O merge que não encaixava</h1>
+  <img src="img/bit_apontando.png" alt="Bit, o robô ajudante">
+  <p>Aperte o botão, permita a câmera e aponte o celular para a <b>folha inteira</b> do Gibi, com boa luz.</p>
+  <button class="grande" id="comecar">Começar</button>
+  <div id="erro"></div>
+</div>
+
+<div id="ar"></div>
+<div id="mira">Aponte para a folha inteira do Gibi #1</div>
+
+<div id="barra">
+  <div class="linha">
+    <button id="voltar" aria-label="Quadrinho anterior">◀</button>
+    <div id="legenda"></div>
+    <button id="avancar" aria-label="Próximo quadrinho">▶</button>
+  </div>
+  <div id="contador"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { MindARThree } from './lib/mindar/mindar-image-three.prod.js';
+
+// ---------------------------------------------------------------
+// Medidas da página-alvo (imagem alvos/pagina_ep01.png, 909 x 1287 px).
+// No MindAR a largura da página vale 1 e o centro é (0, 0).
+// ---------------------------------------------------------------
+const LARGURA_PX = 909, ALTURA_PX = 1287;
+const px = (x, y) => [x / LARGURA_PX - 0.5, (ALTURA_PX / 2 - y) / LARGURA_PX];
+
+// Caixas dos quadrinhos na imagem: [x1, y1, x2, y2] em pixels
+const QUADRINHOS = {
+  1: [35, 160, 450, 445],
+  2: [458, 160, 873, 445],
+  3: [35, 456, 428, 832],
+  4: [437, 456, 873, 832],
+  5: [35, 843, 873, 968],
+};
+
+// O roteiro da AR: um passo por quadrinho.
+// onde = ponto da página (px) em que o personagem fica de pé; tam = altura do personagem
+const PASSOS = [
+  { q: 1, img: 'bit_apontando',   onde: [400, 430], tam: 0.20,
+    fala: 'O id aparece nas duas tabelas. Ele é o elo!' },
+  { q: 2, img: 'bit_pensando',    onde: [750, 430], tam: 0.20,
+    fala: 'O passo 2 é o que mais esquecem: confira o TIPO da chave.' },
+  { q: 3, img: 'bugue_pecas',     onde: [150, 815], tam: 0.19,
+    fala: 'Hehe! "101" em texto não encaixa com 101 em número!' },
+  { q: 4, img: 'bugue_derrotado', onde: [740, 815], tam: 0.19,
+    fala: "how='left' manteve a Duda. Com how='inner', ela sumia." },
+  { q: 5, img: 'lia_comemorando', onde: [95, 955],  tam: 0.22,
+    fala: 'Agora é com você: responda as 4 perguntas!' },
+];
+const SEGUNDOS_POR_PASSO = 6;
+
+// Estado exposto para teste automático
+window.__ar = { encontrado: false, vezesEncontrado: 0, passo: 0, erro: null };
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- Texturas ----------
+const carregador = new THREE.TextureLoader();
+function texturaDe(nome) {
+  return new Promise((ok, falha) => carregador.load('img/' + nome + '.png', (t) => {
+    t.colorSpace = THREE.SRGBColorSpace; ok(t);
+  }, undefined, falha));
+}
+
+// Desenha o balão de fala num canvas e devolve [textura, proporção altura/largura]
+function balao(texto) {
+  const W = 1024, PAD = 48, FONTE = 64, LINHA = 78;
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d');
+  g.font = `700 ${FONTE}px system-ui, sans-serif`;
+  // quebra de linha
+  const palavras = texto.split(' '); const linhas = []; let atual = '';
+  for (const p of palavras) {
+    const teste = atual ? atual + ' ' + p : p;
+    if (g.measureText(teste).width > W - PAD * 2 && atual) { linhas.push(atual); atual = p; }
+    else atual = teste;
+  }
+  linhas.push(atual);
+  const corpoH = PAD * 2 + linhas.length * LINHA, RABO = 60;
+  c.width = W; c.height = corpoH + RABO;
+  g.font = `700 ${FONTE}px system-ui, sans-serif`;
+  // corpo arredondado
+  g.fillStyle = '#ffffff'; g.strokeStyle = '#1b2a5c'; g.lineWidth = 12;
+  g.beginPath(); g.roundRect(8, 8, W - 16, corpoH - 16, 56); g.fill(); g.stroke();
+  // rabinho
+  g.beginPath(); g.moveTo(W * 0.42, corpoH - 14); g.lineTo(W * 0.5, corpoH + RABO - 6); g.lineTo(W * 0.58, corpoH - 14);
+  g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = '#ffffff'; g.fillRect(W * 0.42 + 8, corpoH - 26, W * 0.16 - 16, 16);
+  // texto
+  g.fillStyle = '#1b2a5c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  linhas.forEach((l, i) => g.fillText(l, W / 2, PAD + LINHA * (i + 0.5)));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return [t, c.height / c.width];
+}
+
+// Moldura que pisca em volta do quadrinho
+function moldura([x1, y1, x2, y2]) {
+  const [ax, ay] = px(x1, y1), [bx, by] = px(x2, y2);
+  const w = bx - ax, h = ay - by, e = 0.012;
+  const grupo = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffc400, transparent: true, opacity: 0.9, depthTest: false });
+  const barra = (bw, bh, cx, cy) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), mat);
+    m.position.set(cx, cy, 0.002); grupo.add(m);
+  };
+  barra(w + e, e, ax + w / 2, ay);   // cima
+  barra(w + e, e, ax + w / 2, by);   // baixo
+  barra(e, h, ax, by + h / 2);       // esquerda
+  barra(e, h, bx, by + h / 2);       // direita
+  // véu leve por dentro
+  const veu = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ color: 0xffe680, transparent: true, opacity: 0.18, depthTest: false }));
+  veu.position.set(ax + w / 2, by + h / 2, 0.001); grupo.add(veu);
+  grupo.userData.mat = mat;
+  return grupo;
+}
+
+// ---------- Monta a cena de cada passo ----------
+async function montarPassos(ancora) {
+  const INCLINACAO = 0.6;  // ~35°: o personagem "levanta" da folha, como livro pop-up, e continua legível de cima
+  for (const p of PASSOS) {
+    const raiz = new THREE.Group(); raiz.visible = false;
+    raiz.add(moldura(QUADRINHOS[p.q]));
+
+    const tex = await texturaDe(p.img);
+    const prop = tex.image.width / tex.image.height;
+    const [ox, oy] = px(...p.onde);
+
+    // pé do personagem preso na folha; ele gira em volta desse ponto
+    const pe = new THREE.Group(); pe.position.set(ox, oy, 0.003); pe.rotation.x = INCLINACAO;
+    const boneco = new THREE.Mesh(new THREE.PlaneGeometry(p.tam * prop, p.tam),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, depthTest: false }));
+    boneco.position.y = p.tam / 2;
+    pe.add(boneco);
+
+    const [texB, propB] = balao(p.fala);
+    const larguraB = 0.36;
+    const bal = new THREE.Mesh(new THREE.PlaneGeometry(larguraB, larguraB * propB),
+      new THREE.MeshBasicMaterial({ map: texB, transparent: true, side: THREE.DoubleSide, depthTest: false }));
+    // O balão fica deitado na folha, logo acima da cabeça do personagem.
+    // Deitado, ele não "foge" para fora da tela pela perspectiva.
+    const alturaB = larguraB * propB;
+    const meio = larguraB / 2 + 0.07; // margem: o celular costuma cortar as bordas da folha
+    const xBalao = Math.min(0.5 - meio, Math.max(-0.5 + meio, ox));
+    const topoFolha = (ALTURA_PX / 2) / LARGURA_PX;
+    const yBalao = Math.min(topoFolha - alturaB / 2 - 0.02, oy + p.tam * Math.cos(INCLINACAO) + alturaB / 2);
+    bal.position.set(xBalao, yBalao, 0.006);
+    bal.renderOrder = 2; boneco.renderOrder = 1;
+    raiz.add(pe);
+    raiz.add(bal);
+
+    raiz.userData = { pe, boneco, bal, moldura: raiz.children[0] };
+    ancora.group.add(raiz);
+    p.cena = raiz;
+  }
+}
+
+// ---------- Controle dos passos ----------
+let passoAtual = 0, inicioPasso = 0, visivel = false;
+
+function mostrarPasso(i) {
+  passoAtual = (i + PASSOS.length) % PASSOS.length;
+  inicioPasso = performance.now();
+  PASSOS.forEach((p, j) => { if (p.cena) p.cena.visible = (j === passoAtual); });
+  $('legenda').textContent = PASSOS[passoAtual].fala;
+  $('contador').textContent = `Quadrinho ${PASSOS[passoAtual].q} de 5 · troca sozinho a cada ${SEGUNDOS_POR_PASSO} s`;
+  window.__ar.passo = passoAtual;
+}
+$('voltar').onclick = () => mostrarPasso(passoAtual - 1);
+$('avancar').onclick = () => mostrarPasso(passoAtual + 1);
+
+// animação: personagem "salta" para fora da folha e flutua; moldura pisca
+const saltar = (t) => { // 0..1 com leve exagero no fim
+  if (t >= 1) return 1;
+  const s = 1.7; t -= 1; return t * t * ((s + 1) * t + s) + 1;
+};
+function animar(agora) {
+  const p = PASSOS[passoAtual]; if (!p?.cena) return;
+  const t = (agora - inicioPasso) / 1000;
+  const { pe, bal, moldura } = p.cena.userData;
+  const k = Math.max(0.001, saltar(Math.min(t / 0.45, 1)));
+  pe.scale.setScalar(k);
+  pe.position.z = 0.003 + Math.sin(t * 3) * 0.006;
+  bal.scale.setScalar(Math.max(0.001, saltar(Math.min(Math.max(t - 0.3, 0) / 0.35, 1))));
+  moldura.userData.mat.opacity = 0.55 + 0.4 * Math.sin(t * 5);
+  if (visivel && t > SEGUNDOS_POR_PASSO) mostrarPasso(passoAtual + 1);
+}
+
+// ---------- Início ----------
+$('comecar').onclick = async () => {
+  $('comecar').disabled = true; $('comecar').textContent = 'Abrindo a câmera…'; $('erro').textContent = '';
+  try {
+    if (!window.isSecureContext) throw new Error('Esta página precisa abrir em endereço https:// para usar a câmera.');
+    const mindar = new MindARThree({
+      container: $('ar'),
+      imageTargetSrc: 'alvos/pagina_ep01.mind',
+      maxTrack: 1,
+      uiScanning: 'no', uiLoading: 'yes', uiError: 'yes',
+      filterMinCF: 0.0001, filterBeta: 0.001, // menos tremido
+    });
+    const { renderer, scene, camera } = mindar;
+    const ancora = mindar.addAnchor(0);
+    await montarPassos(ancora);
+    ancora.onTargetFound = () => {
+      visivel = true; $('mira').style.display = 'none';
+      window.__ar.encontrado = true; window.__ar.vezesEncontrado++;
+      mostrarPasso(passoAtual); // reinicia a animação do passo atual
+    };
+    ancora.onTargetLost = () => { visivel = false; $('mira').style.display = 'block'; window.__ar.encontrado = false; };
+
+    await mindar.start();
+    $('inicio').style.display = 'none';
+    $('barra').style.display = 'block';
+    $('mira').style.display = 'block';
+    mostrarPasso(0);
+    renderer.setAnimationLoop((agora) => { animar(agora); renderer.render(scene, camera); });
+  } catch (e) {
+    console.error(e);
+    window.__ar.erro = String(e?.message || e);
+    $('erro').textContent = 'Não deu para abrir a câmera: ' + (e?.message || e) +
+      ' Confira se você permitiu a câmera para este site.';
+    $('comecar').disabled = false; $('comecar').textContent = 'Tentar de novo';
+  }
+};
+</script>
+</body>
+</html>

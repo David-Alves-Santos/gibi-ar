@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compilar alvo de AR — Gibi dos Dados</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1b2a5c; }
+  h1 { font-size: 1.4rem; }
+  .caixa { border: 2px dashed #9aa7d6; border-radius: 12px; padding: 24px; text-align: center; background: #f4f6ff; }
+  #status { margin-top: 16px; font-weight: 600; }
+  img { max-width: 160px; margin-top: 12px; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<h1>Compilar alvo de realidade aumentada</h1>
+<p>Escolha a imagem da página do Gibi (PNG ou JPG, a mesma que vai ser impressa).
+O arquivo <code>.mind</code> sai pronto para baixar. Coloque-o na pasta <code>alvos/</code>.</p>
+<div class="caixa">
+  <input type="file" id="arquivo" accept="image/*">
+  <div id="previa"></div>
+  <div id="status">Aguardando imagem…</div>
+</div>
+
+<script type="module">
+  import { Compiler } from './lib/mindar/mindar-image.prod.js';
+
+  const status = document.getElementById('status');
+
+  function carregarImagem(src) {
+    return new Promise((ok, falha) => {
+      const img = new Image();
+      img.onload = () => ok(img);
+      img.onerror = falha;
+      img.src = src;
+    });
+  }
+
+  // Compila uma ou mais imagens e devolve os bytes do .mind
+  async function compilar(imagens) {
+    const compiler = new Compiler();
+    await compiler.compileImageTargets(imagens, (progresso) => {
+      status.textContent = 'Compilando… ' + progresso.toFixed(0) + '%';
+    });
+    return compiler.exportData();
+  }
+  window.compilarAlvo = async (src) => {
+    const img = await carregarImagem(src);
+    const dados = await compilar([img]);
+    return Array.from(new Uint8Array(dados));
+  };
+
+  document.getElementById('arquivo').addEventListener('change', async (e) => {
+    const arquivo = e.target.files[0];
+    if (!arquivo) return;
+    const url = URL.createObjectURL(arquivo);
+    document.getElementById('previa').innerHTML = '<img src="' + url + '">';
+    const img = await carregarImagem(url);
+    const dados = await compilar([img]);
+    const blob = new Blob([dados]);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = arquivo.name.replace(/\.[^.]+$/, '') + '.mind';
+    a.click();
+    status.textContent = 'Pronto! Baixou ' + a.download;
+  });
+</script>
+</body>
+</html>
